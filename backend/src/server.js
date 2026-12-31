@@ -1,3 +1,7 @@
+const path = require('node:path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+
+const cors = require('cors');
 const express = require('express');
 const { Pool } = require('pg');
 const { createContactRouter } = require('./modules/safety/contactRoutes');
@@ -13,6 +17,13 @@ const {
 
 function createApp() {
   const app = express();
+  const allowedOrigins = (process.env.FRONTEND_ORIGINS
+    || 'http://localhost:8081,http://127.0.0.1:8081')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  app.use(cors({ origin: allowedOrigins }));
   app.use(express.json());
 
   let repository;

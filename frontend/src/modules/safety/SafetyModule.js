@@ -3,6 +3,7 @@ import {
   Alert,
   Modal,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,9 +11,26 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Contact, ContactField } from 'expo-contacts';
+import {
+  Contact,
+  ContactField,
+  requestPermissionsAsync,
+} from 'expo-contacts';
 import { safetyRequest } from './safetyApi';
 const { isValidPhoneNumber } = require('./contactValidation.cjs');
+
+function getErrorDetails(error) {
+  if (typeof error === 'string') {
+    return error.trim();
+  }
+  if (!error || typeof error !== 'object') {
+    return '';
+  }
+
+  return [error.code, error.message]
+    .filter((part) => typeof part === 'string' && part.trim())
+    .join(': ');
+}
 
 const COLORS = {
   background: '#F8F7FA',
@@ -54,6 +72,8 @@ function ContactForm({ contact, onCancel, onSave }) {
     name: contact.name,
     phones: [{ label: contact.phoneLabel, number: contact.phone }],
   } : null);
+  const [name, setName] = useState(contact ? contact.name : '');
+  const [phone, setPhone] = useState(contact ? contact.phone : '');
   const [selectedPhoneIndex, setSelectedPhoneIndex] = useState(0);
   const [relationship, setRelationship] = useState(contact ? contact.relationship : '');
   const [error, setError] = useState('');
@@ -62,13 +82,25 @@ function ContactForm({ contact, onCancel, onSave }) {
   async function choosePhoneContact() {
     setIsPickingContact(true);
     setError('');
+    let failedStep = 'open the phone contacts';
 
     try {
+      if (Platform.OS === 'android') {
+        const permission = await requestPermissionsAsync();
+        if (!permission.granted) {
+          setError(permission.canAskAgain
+            ? 'Allow contacts permission to choose an emergency contact.'
+            : 'Contacts permission is disabled. Enable it in your phone settings to choose a contact.');
+          return;
+        }
+      }
+
       const selectedContact = await Contact.presentPicker();
       if (!selectedContact) {
         return;
       }
 
+      failedStep = 'read the selected contact';
       const details = await selectedContact.getDetails([
         ContactField.FULL_NAME,
         ContactField.PHONES,
@@ -90,7 +122,10 @@ function ContactForm({ contact, onCancel, onSave }) {
       });
       setSelectedPhoneIndex(0);
     } catch (pickError) {
-      setError('Could not read the selected contact. Please try again.');
+      const details = getErrorDetails(pickError);
+      setError(details
+        ? `Could not ${failedStep}: ${details}`
+        : `Could not ${failedStep}. Check Contacts permission in your phone settings and try again.`);
     } finally {
       setIsPickingContact(false);
     }
@@ -98,24 +133,38 @@ function ContactForm({ contact, onCancel, onSave }) {
 
   function submit() {
     const cleanRelationship = relationship.trim();
+    const isWeb = Platform.OS === 'web';
 
-    if (!pickedContact || !pickedContact.phones[selectedPhoneIndex] || !cleanRelationship) {
+    if (isWeb && (!name.trim() || !phone.trim() || !cleanRelationship)) {
+      setError('Enter the contact name, phone number, and relationship.');
+      return;
+    }
+
+    if (!isWeb && (
+      !pickedContact
+      || !pickedContact.phones[selectedPhoneIndex]
+      || !cleanRelationship
+    )) {
       setError('Choose a phone contact, select a number, and enter the relationship.');
       return;
     }
 
-    const selectedPhone = pickedContact.phones[selectedPhoneIndex];
+    const selectedPhone = isWeb
+      ? { number: phone.trim(), label: '' }
+      : pickedContact.phones[selectedPhoneIndex];
     if (!isValidPhoneNumber(selectedPhone.number)) {
       setError('The selected phone number must contain 7 to 15 digits.');
       return;
     }
 
+    const selectedName = isWeb ? name.trim() : pickedContact.name;
+    const newId = pickedContact
+      ? `${pickedContact.id}:${selectedPhone.number}`
+      : `manual-${Date.now()}`;
     onSave({
-      id: contact
-        ? contact.id
-        : `${pickedContact.id}:${selectedPhone.number}`,
-      sourceContactId: pickedContact.id,
-      name: pickedContact.name,
+      id: contact ? contact.id : newId,
+      sourceContactId: pickedContact ? pickedContact.id : undefined,
+      name: selectedName,
       phone: selectedPhone.number,
       phoneLabel: selectedPhone.label || '',
       relationship: cleanRelationship,
@@ -126,40 +175,69 @@ function ContactForm({ contact, onCancel, onSave }) {
     <View style={styles.form}>
       <Text style={styles.formTitle}>{contact ? 'Edit contact' : 'Add a contact'}</Text>
       <Text style={styles.formHint}>
-        Select someone from your phone contacts. Only the chosen contact is added here.
+        {Platform.OS === 'web'
+          ? 'Enter a trusted person’s details. Browsers cannot access your device contacts.'
+          : 'Select someone from your phone contacts. Only the chosen contact is added here.'}
       </Text>
-      <ActionButton
-        disabled={isPickingContact}
-        label={isPickingContact ? 'Opening contacts…' : 'Choose from phone contacts'}
-        onPress={choosePhoneContact}
-        secondary
-      />
-      {pickedContact && (
-        <View style={styles.pickedContact}>
-          <Text style={styles.pickedContactName}>{pickedContact.name}</Text>
-          <Text style={styles.pickedContactLabel}>Select a phone number</Text>
-          {pickedContact.phones.map((phone, index) => (
-            <Pressable
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selectedPhoneIndex === index }}
-              key={`${phone.number}-${index}`}
-              onPress={() => setSelectedPhoneIndex(index)}
-              style={[
-                styles.phoneOption,
-                selectedPhoneIndex === index && styles.phoneOptionSelected,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.phoneOptionText,
-                  selectedPhoneIndex === index && styles.phoneOptionTextSelected,
-                ]}
-              >
-                {phone.number}{phone.label ? `  ·  ${phone.label}` : ''}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+      {Platform.OS === 'web' ? (
+        <>
+          <TextInput
+            accessibilityLabel="Contact name"
+            autoCapitalize="words"
+            autoComplete="name"
+            onChangeText={setName}
+            placeholder="Full name"
+            placeholderTextColor="#A29BAA"
+            style={styles.input}
+            value={name}
+          />
+          <TextInput
+            accessibilityLabel="Contact phone number"
+            autoComplete="tel"
+            keyboardType="phone-pad"
+            onChangeText={setPhone}
+            placeholder="Phone number"
+            placeholderTextColor="#A29BAA"
+            style={styles.input}
+            value={phone}
+          />
+        </>
+      ) : (
+        <>
+          <ActionButton
+            disabled={isPickingContact}
+            label={isPickingContact ? 'Opening contacts…' : 'Choose from phone contacts'}
+            onPress={choosePhoneContact}
+            secondary
+          />
+          {pickedContact && (
+            <View style={styles.pickedContact}>
+              <Text style={styles.pickedContactName}>{pickedContact.name}</Text>
+              <Text style={styles.pickedContactLabel}>Select a phone number</Text>
+              {pickedContact.phones.map((phone, index) => (
+                <Pressable
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selectedPhoneIndex === index }}
+                  key={`${phone.number}-${index}`}
+                  onPress={() => setSelectedPhoneIndex(index)}
+                  style={[
+                    styles.phoneOption,
+                    selectedPhoneIndex === index && styles.phoneOptionSelected,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.phoneOptionText,
+                      selectedPhoneIndex === index && styles.phoneOptionTextSelected,
+                    ]}
+                  >
+                    {phone.number}{phone.label ? `  ·  ${phone.label}` : ''}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </>
       )}
       <TextInput
         accessibilityLabel="Relationship to contact"
@@ -208,6 +286,8 @@ export default function SafetyModule({ apiBaseUrl = null, userId = null } = {}) 
   const [editingContact, setEditingContact] = useState(null);
   const [formVisible, setFormVisible] = useState(false);
   const [moduleError, setModuleError] = useState('');
+  const [sosStatusMessage, setSosStatusMessage] = useState('');
+  const [backendReady, setBackendReady] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -220,6 +300,7 @@ export default function SafetyModule({ apiBaseUrl = null, userId = null } = {}) 
       .then((savedContacts) => {
         if (!cancelled) {
           setContacts(savedContacts);
+          setBackendReady(true);
         }
       })
       .catch((error) => {
@@ -239,23 +320,20 @@ export default function SafetyModule({ apiBaseUrl = null, userId = null } = {}) 
 
     if (apiBaseUrl && userId) {
       try {
-        const savedContact = contact.sourceContactId
-          ? await safetyRequest({
-            apiBaseUrl,
-            userId,
-            path: `/api/safety/contacts${contact.id && !contacts.some((item) => item.id === contact.id) ? '' : `/${contact.id}`}`,
-            method: contacts.some((item) => item.id === contact.id) ? 'PUT' : 'POST',
-            body: contact,
-          })
-          : null;
-        if (savedContact) {
-          setContacts((savedContacts) => {
-            const exists = savedContacts.some((item) => item.id === savedContact.id);
-            return exists
-              ? savedContacts.map((item) => (item.id === savedContact.id ? savedContact : item))
-              : [...savedContacts, savedContact];
-          });
-        }
+        const isExistingContact = contacts.some((item) => item.id === contact.id);
+        const savedContact = await safetyRequest({
+          apiBaseUrl,
+          userId,
+          path: `/api/safety/contacts${isExistingContact ? `/${contact.id}` : ''}`,
+          method: isExistingContact ? 'PUT' : 'POST',
+          body: contact,
+        });
+        setContacts((savedContacts) => {
+          const exists = savedContacts.some((item) => item.id === savedContact.id);
+          return exists
+            ? savedContacts.map((item) => (item.id === savedContact.id ? savedContact : item))
+            : [...savedContacts, savedContact];
+        });
       } catch (error) {
         setModuleError(error.message);
         setIsSaving(false);
@@ -316,13 +394,14 @@ export default function SafetyModule({ apiBaseUrl = null, userId = null } = {}) 
 
   function showUnavailableSos() {
     if (!apiBaseUrl || !userId) {
-      Alert.alert(
-        'SOS is not active yet',
-        'No emergency alert will be sent. SOS needs a verified backend and notification provider before it can be used.',
+      setSosStatusMessage(
+        'SOS is not connected to a backend. No emergency alert will be sent.',
       );
       return;
     }
 
+    setModuleError('');
+    setSosStatusMessage('');
     safetyRequest({
       apiBaseUrl,
       userId,
@@ -331,11 +410,10 @@ export default function SafetyModule({ apiBaseUrl = null, userId = null } = {}) 
       body: { message: 'User requested emergency help.' },
     })
       .then((result) => {
-        Alert.alert(
-          'SOS recorded',
+        setSosStatusMessage(
           result.status === 'provider_not_configured'
-            ? 'No alert was sent because no notification provider is configured.'
-            : 'SOS status: ' + result.status,
+            ? 'SOS request recorded. No emergency alert was sent because no notification provider is configured.'
+            : `SOS status: ${result.status}`,
         );
       })
       .catch((error) => setModuleError(error.message));
@@ -369,21 +447,35 @@ export default function SafetyModule({ apiBaseUrl = null, userId = null } = {}) 
             </Text>
           </View>
         )}
+        {!!sosStatusMessage && (
+          <View style={styles.notice}>
+            <Text accessibilityRole="status" style={styles.noticeText}>
+              {sosStatusMessage}
+            </Text>
+          </View>
+        )}
 
         {screen === 'dashboard' ? (
           <>
             <View style={styles.notice}>
-              <Text style={styles.noticeTitle}>Setup in progress</Text>
+              <Text style={styles.noticeTitle}>
+                {backendReady ? 'Backend connected' : 'Setup in progress'}
+              </Text>
               <Text style={styles.noticeText}>
-                Contacts are saved in memory for this session only. Backend sync and emergency
-                services are not connected yet.
+                {backendReady
+                  ? 'Emergency contacts and SOS requests sync to the backend. No alert will be sent until a notification provider is configured.'
+                  : 'Contacts are saved in memory for this session only. Configure a reachable backend to persist contacts and SOS requests.'}
               </Text>
             </View>
 
             <View style={styles.sosCard}>
               <View style={styles.sosCopy}>
                 <Text style={styles.sosTitle}>Need urgent help?</Text>
-                <Text style={styles.sosSubtitle}>SOS is not connected yet.</Text>
+                <Text style={styles.sosSubtitle}>
+                  {backendReady
+                    ? 'SOS requests are recorded; no alert is sent.'
+                    : 'SOS is not connected yet.'}
+                </Text>
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -445,8 +537,9 @@ export default function SafetyModule({ apiBaseUrl = null, userId = null } = {}) 
             <View style={styles.notice}>
               <Text style={styles.noticeTitle}>Session-only storage</Text>
               <Text style={styles.noticeText}>
-                These contacts are not uploaded or saved permanently. Backend and account
-                association are not connected yet.
+                {backendReady
+                  ? 'Contacts are saved in the backend for this development user.'
+                  : 'These contacts are saved only in this session until the backend is connected.'}
               </Text>
             </View>
             <ActionButton label="+  Add emergency contact" onPress={() => openContactForm()} />
