@@ -31,7 +31,10 @@ export default function HomeScreen({ navigation }) {
 
         <SectionTitle>Your Personalized Hub</SectionTitle>
         <View style={styles.moduleRow}>
-          {modules.map((item) => <Pressable key={item.key} onPress={item.key === 'career' ? () => navigation.navigate('Career') : undefined} style={[styles.moduleCard, { width: cardWidth }]}>
+          {modules.map((item) => <Pressable key={item.key} onPress={() => {
+  if (item.key === 'career') navigation.navigate('Career');
+  if (item.key === 'finance') navigation.navigate('Finance');
+}} style={[styles.moduleCard, { width: cardWidth }]}>
             <View style={[styles.moduleIcon, { backgroundColor: item.color }]}><Text style={[styles.moduleGlyph, { color: item.accent }]}>{item.icon}</Text></View>
             <Text style={styles.moduleName}>{item.name}</Text><Text style={styles.moduleDesc}>{item.desc}</Text>
             <View style={styles.moduleArrow}><Text style={{ color: item.accent, fontWeight: '700' }}>↗</Text></View>
