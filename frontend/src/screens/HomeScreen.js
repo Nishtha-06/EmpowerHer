@@ -32,8 +32,9 @@ export default function HomeScreen({ navigation }) {
         <SectionTitle>Your Personalized Hub</SectionTitle>
         <View style={styles.moduleRow}>
           {modules.map((item) => <Pressable key={item.key} onPress={() => {
-  if (item.key === 'career') navigation.navigate('Career');
-  if (item.key === 'finance') navigation.navigate('Finance');
+            if (item.key === 'career') navigation.navigate('Career');
+            if (item.key === 'finance') navigation.navigate('Finance');
+            if (item.key === 'safety') navigation.navigate('Safety');
 }} style={[styles.moduleCard, { width: cardWidth }]}>
             <View style={[styles.moduleIcon, { backgroundColor: item.color }]}><Text style={[styles.moduleGlyph, { color: item.accent }]}>{item.icon}</Text></View>
             <Text style={styles.moduleName}>{item.name}</Text><Text style={styles.moduleDesc}>{item.desc}</Text>
@@ -55,11 +56,14 @@ export default function HomeScreen({ navigation }) {
         </View>
 
         <SectionTitle>Stay Safe, Always</SectionTitle>
-        <View style={styles.safetyCard}>
+        <Pressable
+          style={styles.safetyCard}
+          onPress={() => navigation.navigate('Safety')}
+          >
           <View style={styles.safetyIcon}><Text style={styles.safetyGlyph}>⌑</Text></View>
           <View style={styles.safetyCopy}><Text style={styles.safetyTitle}>Your safety toolkit</Text><Text style={styles.safetySub}>Know your options. Trust your instincts.</Text></View>
           <View style={styles.safetyArrow}><Text style={{ color: '#4E9676', fontSize: 18 }}>→</Text></View>
-        </View>
+        </Pressable>
         <Text style={styles.bottomNote}>ONE STEP AT A TIME. YOU'VE GOT THIS.</Text>
       </ScrollView>
       <View style={styles.nav}>
