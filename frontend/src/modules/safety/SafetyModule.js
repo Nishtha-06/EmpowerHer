@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Contact, ContactField } from 'expo-contacts';
+import { safetyRequest } from './safetyApi';
 const { isValidPhoneNumber } = require('./contactValidation.cjs');
 
 const COLORS = {
@@ -201,13 +202,66 @@ function ContactCard({ contact, onDelete, onEdit }) {
   );
 }
 
-export default function SafetyModule() {
+export default function SafetyModule({ apiBaseUrl = null, userId = null } = {}) {
   const [screen, setScreen] = useState('dashboard');
   const [contacts, setContacts] = useState([]);
   const [editingContact, setEditingContact] = useState(null);
   const [formVisible, setFormVisible] = useState(false);
+  const [moduleError, setModuleError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
 
-  function saveContact(contact) {
+  useEffect(() => {
+    if (!apiBaseUrl || !userId) {
+      return;
+    }
+
+    let cancelled = false;
+    safetyRequest({ apiBaseUrl, userId, path: '/api/safety/contacts' })
+      .then((savedContacts) => {
+        if (!cancelled) {
+          setContacts(savedContacts);
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setModuleError(error.message);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, userId]);
+
+  async function saveContact(contact) {
+    setIsSaving(true);
+    setModuleError('');
+
+    if (apiBaseUrl && userId) {
+      try {
+        const savedContact = contact.sourceContactId
+          ? await safetyRequest({
+            apiBaseUrl,
+            userId,
+            path: `/api/safety/contacts${contact.id && !contacts.some((item) => item.id === contact.id) ? '' : `/${contact.id}`}`,
+            method: contacts.some((item) => item.id === contact.id) ? 'PUT' : 'POST',
+            body: contact,
+          })
+          : null;
+        if (savedContact) {
+          setContacts((savedContacts) => {
+            const exists = savedContacts.some((item) => item.id === savedContact.id);
+            return exists
+              ? savedContacts.map((item) => (item.id === savedContact.id ? savedContact : item))
+              : [...savedContacts, savedContact];
+          });
+        }
+      } catch (error) {
+        setModuleError(error.message);
+        setIsSaving(false);
+        return;
+      }
+    } else {
     setContacts((savedContacts) => {
       const exists = savedContacts.some((savedContact) => savedContact.id === contact.id);
       return exists
@@ -216,8 +270,10 @@ export default function SafetyModule() {
         ))
         : [...savedContacts, contact];
     });
+    }
     setFormVisible(false);
     setEditingContact(null);
+    setIsSaving(false);
   }
 
   function confirmDelete(contact) {
@@ -229,9 +285,25 @@ export default function SafetyModule() {
         {
           text: 'Remove',
           style: 'destructive',
-          onPress: () => setContacts((savedContacts) => (
-            savedContacts.filter((savedContact) => savedContact.id !== contact.id)
-          )),
+          onPress: async () => {
+            setModuleError('');
+            if (apiBaseUrl && userId) {
+              try {
+                await safetyRequest({
+                  apiBaseUrl,
+                  userId,
+                  path: `/api/safety/contacts/${contact.id}`,
+                  method: 'DELETE',
+                });
+              } catch (error) {
+                setModuleError(error.message);
+                return;
+              }
+            }
+            setContacts((savedContacts) => (
+              savedContacts.filter((savedContact) => savedContact.id !== contact.id)
+            ));
+          },
         },
       ],
     );
@@ -243,10 +315,30 @@ export default function SafetyModule() {
   }
 
   function showUnavailableSos() {
-    Alert.alert(
-      'SOS is not active yet',
-      'No emergency alert will be sent. SOS needs a verified backend and notification provider before it can be used.',
-    );
+    if (!apiBaseUrl || !userId) {
+      Alert.alert(
+        'SOS is not active yet',
+        'No emergency alert will be sent. SOS needs a verified backend and notification provider before it can be used.',
+      );
+      return;
+    }
+
+    safetyRequest({
+      apiBaseUrl,
+      userId,
+      path: '/api/safety/sos',
+      method: 'POST',
+      body: { message: 'User requested emergency help.' },
+    })
+      .then((result) => {
+        Alert.alert(
+          'SOS recorded',
+          result.status === 'provider_not_configured'
+            ? 'No alert was sent because no notification provider is configured.'
+            : 'SOS status: ' + result.status,
+        );
+      })
+      .catch((error) => setModuleError(error.message));
   }
 
   return (
@@ -269,6 +361,14 @@ export default function SafetyModule() {
               : 'Your safety tools, all in one place.'}
           </Text>
         </View>
+
+        {!!moduleError && (
+          <View style={styles.errorNotice}>
+            <Text accessibilityRole="alert" style={styles.errorNoticeText}>
+              {moduleError}
+            </Text>
+          </View>
+        )}
 
         {screen === 'dashboard' ? (
           <>
@@ -407,6 +507,15 @@ const styles = StyleSheet.create({
   },
   noticeTitle: { color: '#765B25', fontSize: 13, fontWeight: '800' },
   noticeText: { color: '#766A50', fontSize: 12, lineHeight: 18, marginTop: 4 },
+  errorNotice: {
+    backgroundColor: '#FDEEEE',
+    borderColor: '#EBCACA',
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 14,
+    padding: 12,
+  },
+  errorNoticeText: { color: COLORS.red, fontSize: 12, lineHeight: 18 },
   sosCard: {
     alignItems: 'center',
     backgroundColor: COLORS.white,
